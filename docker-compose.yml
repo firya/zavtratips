@@ -25,6 +25,13 @@ services:
       - "traefik.http.routers.zavtratips.tls=true"
       - "traefik.http.routers.zavtratips.tls.certresolver=letsencrypt"
       - "traefik.http.services.zavtratips.loadbalancer.server.port=3000"
+      - "traefik.http.routers.zavtratips-legacy-webapp.rule=Host(`zavtratips-webapp.firya.ru`)"
+      - "traefik.http.routers.zavtratips-legacy-webapp.entrypoints=websecure"
+      - "traefik.http.routers.zavtratips-legacy-webapp.tls.certresolver=letsencrypt"
+      - "traefik.http.routers.zavtratips-legacy-webapp.service=zavtratips"
+      - "traefik.http.routers.zavtratips-legacy-webapp.middlewares=zavtratips-webapp-redirect"
+      - 'traefik.http.middlewares.zavtratips-webapp-redirect.redirectregex.regex=^https?://zavtratips-webapp[.]firya[.]ru/[^?]*([?].*)?$$'
+      - "traefik.http.middlewares.zavtratips-webapp-redirect.redirectregex.replacement=https://${DOMAIN}/app$${1}"
     networks:
       - traefik-public
       - internal
@@ -57,4 +64,4 @@ networks:
     driver: bridge
 
 volumes:
-  postgres_data: 
+  postgres_data:

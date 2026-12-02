@@ -1,4 +1,4 @@
-import { Bot } from 'node-telegram-bot-api';
+import { Bot, type Context } from 'node-telegram-bot-api';
 import dotenv from 'dotenv';
 import localtunnel from 'localtunnel';
 import { handleInlineQuery } from './inlineMode';
@@ -76,41 +76,48 @@ const setupWebhook = async () => {
   }
 };
 
-// Configure the mini app button for the bot
-const setupMiniAppButton = async () => {
+const openAppText = 'Open ZavtraTips';
+
+const getWebAppUrl = () => {
   try {
-    console.log('Starting to configure menu button...');
-    const webAppUrl = `${tunnelUrl || process.env.PUBLIC_URL || ''}/app`;
-    
-    // Now set the new WebApp button
-    console.log('Setting new WebApp button...');
-    
-    // Set global default button first
-    await bot.api.setChatMenuButton({
-      menu_button: {
-        type: 'web_app',
-        text: 'App',
-        web_app: { url: webAppUrl }
-      }
-    });
-    
-    // Set button for default user if available
-    if (defaultAdminId) {
-      await bot.api.setChatMenuButton({
-        chat_id: defaultAdminId,
-        menu_button: {
-          type: 'web_app',
-          text: 'App',
-          web_app: { url: webAppUrl }
-        }
-      });
-    }
-    
-    console.log('Menu button configured successfully');
-  } catch (error) {
-    console.error('Failed to configure menu button:', error);
-    console.error(error);
+    const url = new URL('/app', process.env.PUBLIC_URL || tunnelUrl || '');
+    return url.protocol === 'https:' && !url.username && !url.password ? url.href : null;
+  } catch {
+    return null;
   }
+};
+
+const setWebAppMenu = (url: string, chatId?: number) => bot.api.setChatMenuButton({
+  chat_id: chatId,
+  menu_button: { type: 'web_app', text: openAppText, web_app: { url } }
+});
+
+export const setupMiniAppButton = async () => {
+  const url = getWebAppUrl();
+  if (!url) {
+    console.warn('Telegram menu button requires an HTTPS Web App URL');
+    return;
+  }
+
+  const updates = [setWebAppMenu(url)];
+  if (defaultAdminId) updates.push(setWebAppMenu(url, defaultAdminId));
+  const results = await Promise.allSettled(updates);
+  if (results.every(result => result.status === 'fulfilled' && result.value)) {
+    console.log('Telegram Mini App menu configured');
+  } else {
+    console.error('Could not configure all Telegram Mini App menu buttons');
+  }
+};
+
+const replyWithMiniAppButton = (ctx: Context, text: string) => {
+  const url = getWebAppUrl();
+  if (!url) return ctx.reply('The ZavtraTips Web App URL is unavailable.');
+
+  return ctx.reply(text, {
+    reply_markup: {
+      inline_keyboard: [[{ text: openAppText, web_app: { url } }]]
+    }
+  });
 };
 
 // Initialize the bot with tunnel
@@ -118,7 +125,7 @@ export const initBot = async (port: number) => {
   const tunnel = await setupTunnel(port);
   if (tunnel) {
     if (!pollingEnabled) await setupWebhook();
-    await setupMiniAppButton();
+    if (!pollingEnabled) await setupMiniAppButton();
   }
   
   return {
@@ -128,7 +135,7 @@ export const initBot = async (port: number) => {
 };
 
 // Telegram bot commands
-bot.hears(/\/start/, async (ctx) => {
+bot.hears(/^\/start(?:@\w+)?(?:\s|$)/, async (ctx) => {
   const msg = ctx.message;
   if (!msg) return;
   const userId = msg.from?.id;
@@ -137,13 +144,12 @@ bot.hears(/\/start/, async (ctx) => {
     return;
   }
   
-  let message = 'Welcome to ZavtraTips Bot! Use /help to see available commands.';
-  
-  if (isAdmin(userId)) {
-    await ctx.reply('Welcome, Administrator! You can access the web app via the WebApp button below the message input field.');
-  } else {
-    await ctx.reply(message);
+  if (msg.chat.type === 'private' && isAdmin(userId)) {
+    await replyWithMiniAppButton(ctx, 'Welcome! Tap the button to open the ZavtraTips Web App.');
+    return;
   }
+
+  await ctx.reply('Welcome to ZavtraTips Bot! Use /help to see available commands.');
 });
 
 // Help command
@@ -161,114 +167,47 @@ bot.hears(/\/help/, async (ctx) => {
     '/help - Show this help message';
     
   if (isAdmin(userId)) {
-    helpText += '\nAs an admin, you can access the WebApp through the menu button next to the message input field.';
-    helpText += '\n/app - Open admin WebApp';
-    helpText += '\n/forcebutton - Force reset menu button (requires Telegram restart)';
+    helpText += '\n/app - Open the ZavtraTips Web App in this bot’s private chat';
+    helpText += '\n/forcebutton - Restore the Web App menu button in your chat';
   }
   
   await ctx.reply(helpText);
 });
 
 // Add app command for immediate WebApp access
-bot.hears(/\/app/, async (ctx) => {
-  const msg = ctx.message;
-  if (!msg) return;
-  const userId = msg.from?.id;
-  
+bot.hears(/^\/app(?:@\w+)?(?:\s|$)/, async (ctx) => {
+  const userId = ctx.message?.from?.id;
   if (!userId || !isAdmin(userId)) {
     await ctx.reply('Sorry, this command is only available for administrators.');
     return;
   }
-  
-  const webAppUrl = `${tunnelUrl || process.env.PUBLIC_URL || ''}/app`;
-  
-  // Send message with inline keyboard button to launch webapp
-  await ctx.reply('Click the button below to open the Admin WebApp:', {
-    reply_markup: {
-      inline_keyboard: [
-        [
-          {
-            text: 'Open Admin WebApp',
-            web_app: { url: webAppUrl }
-          }
-        ]
-      ]
-    }
-  });
-  
-  // Also notify about menu button status
-  await ctx.reply('Note: The menu button should also be configured to open the WebApp. If it still shows "Menu", please use /forcebutton command and restart Telegram app.');
+
+  if (ctx.chat?.type !== 'private') {
+    await ctx.reply('Open the bot’s private chat and send /app.');
+    return;
+  }
+
+  await replyWithMiniAppButton(ctx, 'Tap the button to open the ZavtraTips Web App.');
 });
 
 // Force reset the bot button (admin only)
-bot.hears(/\/forcebutton/, async (ctx) => {
-  const msg = ctx.message;
-  if (!msg) return;
-  const userId = msg.from?.id;
-  
+bot.hears(/^\/forcebutton(?:@\w+)?(?:\s|$)/, async (ctx) => {
+  const userId = ctx.message?.from?.id;
   if (!userId || !isAdmin(userId)) {
     await ctx.reply('Sorry, this command is only available for administrators.');
     return;
   }
-  
-  try {
-    // Get the current button configuration
-    const currentButton = await bot.api.getChatMenuButton({});
-    await ctx.reply(`Current button configuration: ${JSON.stringify(currentButton)}`);
-    
-    // First remove button completely
-    await bot.api.setChatMenuButton({
-      menu_button: {
-        type: 'commands'
-      }
-    });
-    
-    await ctx.reply('Button removed. Now waiting 3 seconds before setting the new button...');
-    
-    // Wait longer
-    await new Promise(resolve => setTimeout(resolve, 3000));
-    
-    // Set with a unique name for testing
-    const webAppUrl = `${tunnelUrl || process.env.PUBLIC_URL || ''}/app`;
-    await bot.api.setChatMenuButton({
-      menu_button: {
-        type: 'web_app',
-        text: 'App',
-        web_app: { url: webAppUrl }
-      }
-    });
-    
-    // Also set button specifically for this user if they're the admin
-    if (defaultAdminId && userId === defaultAdminId) {
-      await bot.api.setChatMenuButton({
-        chat_id: userId,
-        menu_button: {
-          type: 'web_app',
-          text: 'App',
-          web_app: { url: webAppUrl }
-        }
-      });
-    }
-    
-    await ctx.reply('✅ Button has been reset to "App". Please follow these steps to see the changes:\n\n1. Close Telegram completely (swipe away from recent apps)\n2. Reopen Telegram and return to this chat\n3. You should now see "App" instead of "Menu"');
-    
-    // Send an inline button as immediate alternative
-    await ctx.reply('In the meantime, you can use this inline button to access the WebApp:', {
-      reply_markup: {
-        inline_keyboard: [
-          [
-            {
-              text: 'Open Admin WebApp',
-              web_app: { url: webAppUrl }
-            }
-          ]
-        ]
-      }
-    });
-  } catch (error: any) {
-    console.error('Error in force reset:', error);
-    await ctx.reply(`Error: ${error.message}`);
+
+  if (ctx.chat?.type !== 'private') {
+    await ctx.reply('Open the bot’s private chat and send /forcebutton.');
+    return;
   }
+
+  const url = getWebAppUrl();
+  const updated = url && await setWebAppMenu(url, ctx.chat.id).catch(() => false);
+  await replyWithMiniAppButton(ctx, updated
+    ? 'The menu button was restored. You can also use this button.'
+    : 'Telegram could not restore the menu button. Use this button to open the Web App.');
 });
 
 // Add inline query handler for recommendations search
@@ -276,4 +215,4 @@ bot.on('inline_query', async (ctx) => {
   if (ctx.inlineQuery) await handleInlineQuery(bot, ctx.inlineQuery);
 });
 
-export default bot; 
+export default bot;

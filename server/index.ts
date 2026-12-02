@@ -12,7 +12,7 @@ import recommendationsRouter from './routes/recommendations'
 import podcastsRouter from './routes/podcasts'
 import streamsRouter, { syncYouTubePlaylist } from './routes/streams'
 import statsRouter from './routes/stats'
-import bot, { initBot, pollingEnabled } from './bot'
+import bot, { initBot, pollingEnabled, setupMiniAppButton } from './bot'
 import configRouter from './routes/config'
 import { syncWithDatabase } from './sheets'
 import telegramAuth from './middleware/telegramAuth'
@@ -181,6 +181,7 @@ const startServer = async () => {
     })
     
     if (pollingEnabled) {
+      void setupMiniAppButton()
       void bot.startPolling().catch(() => {
         console.error('Telegram polling stopped unexpectedly')
         process.exit(1)
